@@ -1,0 +1,57 @@
+version: '3.8'
+
+services:
+  colony-api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    container_name: geb-enterprise-colony
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - COLONY_MEMORY_PATH=/data/colony_memory.db
+    volumes:
+      - colony-data:/data
+      - ../enterprise_colony:/app/enterprise_colony:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks:
+      - colony-network
+
+  # Optional: Add PostgreSQL if needed
+  # postgres:
+  #   image: postgres:15-alpine
+  #   container_name: colony-postgres
+  #   environment:
+  #     POSTGRES_USER: colony
+  #     POSTGRES_PASSWORD: colony_password
+  #     POSTGRES_DB: colony_db
+  #   volumes:
+  #     - postgres-data:/var/lib/postgresql/data
+  #   ports:
+  #     - "5432:5432"
+  #   networks:
+  #     - colony-network
+
+  # Optional: Add Redis if needed
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: colony-redis
+  #   ports:
+  #     - "6379:6379"
+  #   networks:
+  #     - colony-network
+
+networks:
+  colony-network:
+    driver: bridge
+
+volumes:
+  colony-data:
+  # postgres-data:
