@@ -143,6 +143,95 @@ docker-compose down
 
 ---
 
+## 🖥️ Frontend Web Interface
+
+GEB-EnterpriseDevColony now includes a modern React frontend for easy interaction with the multiagent colony.
+
+### Features
+
+- **🎯 Department Selector**: Specialized task routing with 4 preset departments
+  - **Gestión de Proyectos**: Product Owner, Project Manager, Scrum Master
+  - **Migración Legacy**: Architect, Backend Java, QA
+  - **Auditoría de Seguridad**: Security, Cyber Defense, Compliance
+  - **Automático**: AI-powered intelligent classification
+
+- **📝 Task Creator**: Intuitive form to submit tasks with priority levels
+- **📊 Task Results**: Real-time task monitoring with three views:
+  - **Resumen**: Progress bar and subtask status
+  - **Entregables**: Download reports (Markdown) and generated code
+  - **Debug**: Full JSON response viewer
+
+### Running the Frontend
+
+```bash
+# Navigate to frontend directory
+cd frontend-colony
+
+# Install dependencies
+npm install
+
+# Start dev server (proxies to backend on port 8000)
+npm run dev
+
+# Open browser at http://localhost:3000
+```
+
+### Technology Stack
+
+- **React 18** with Vite
+- **Tailwind CSS** for modern, dark-mode styling
+- **Real-time polling** for task updates
+- **Download endpoints** for deliverables
+
+---
+
+## 🎯 Department-Based Task Routing
+
+The system now supports specialized department routing through the `metadata.department` field:
+
+### Via API
+
+```bash
+# Management Department (Product Owner, PM, Scrum Master)
+curl -X POST http://localhost:8000/colony/task \
+  -H "Content-Type: application/json" \
+  -d '{
+    "description": "Create sprint plan and user stories for Q1 2024",
+    "priority": "high",
+    "metadata": {"department": "management"}
+  }'
+
+# Migration Department (Architect, Backend Java, QA)
+curl -X POST http://localhost:8000/colony/task \
+  -H "Content-Type: application/json" \
+  -d '{
+    "description": "Migrate legacy Spring Boot 2.x to 3.x",
+    "priority": "critical",
+    "metadata": {"department": "migration"}
+  }'
+
+# Security Audit Department (Security, Cyber Defense, Compliance)
+curl -X POST http://localhost:8000/colony/task \
+  -H "Content-Type: application/json" \
+  -d '{
+    "description": "Perform full security audit and compliance check",
+    "priority": "high",
+    "metadata": {"department": "security_audit"}
+  }'
+```
+
+### Downloading Deliverables
+
+```bash
+# Download Markdown report
+curl http://localhost:8000/colony/download/{task_id}/report -o report.md
+
+# Download generated code
+curl http://localhost:8000/colony/download/{task_id}/code -o code.java
+```
+
+---
+
 ## 📚 Usage Examples
 
 ### Submit a Task

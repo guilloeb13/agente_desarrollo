@@ -4,10 +4,11 @@ FastAPI Main Application - REST API for Enterprise Colony
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from datetime import datetime
 import time
 from typing import Optional
+import re
 
 from .schemas import (
     TaskSubmit, TaskResponse, ColonyStatus, AgentInfo,
@@ -254,6 +255,124 @@ async def approve_memory(memory_id: str):
             raise HTTPException(status_code=404, detail="Memory entry not found")
 
         return {"message": "Memory approved", "memory_id": memory_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/colony/download/{task_id}/{file_type}", tags=["Downloads"])
+async def download_deliverable(task_id: str, file_type: str):
+    """
+    Download deliverables for a task
+
+    Args:
+        task_id: Task identifier
+        file_type: Type of file to download ('report' or 'code')
+    """
+    if not colony_manager:
+        raise HTTPException(status_code=503, detail="Colony not initialized")
+
+    if file_type not in ["report", "code"]:
+        raise HTTPException(status_code=400, detail="file_type must be 'report' or 'code'")
+
+    try:
+        report = colony_manager.get_task_report(task_id)
+        if not report:
+            raise HTTPException(status_code=404, detail="Task not found")
+
+        result = report.get("result", {})
+
+        if file_type == "report":
+            # Generate Markdown report
+            markdown_content = f"# Reporte de Tarea - {task_id}\n\n"
+            markdown_content += f"## Descripción\n{report.get('description', 'N/A')}\n\n"
+            markdown_content += f"## Estado\n{report.get('status', 'N/A')}\n\n"
+            markdown_content += f"## Tipo de Tarea\n{report.get('task_type', 'N/A')}\n\n"
+
+            # Add risks if present
+            if result.get("risks"):
+                markdown_content += "## Tabla de Riesgos\n\n"
+                markdown_content += "| Riesgo | Severidad | Descripción |\n"
+                markdown_content += "|--------|-----------|-------------|\n"
+                for risk in result.get("risks", []):
+                    markdown_content += f"| {risk.get('name', 'N/A')} | {risk.get('severity', 'N/A')} | {risk.get('description', 'N/A')} |\n"
+                markdown_content += "\n"
+
+            # Add user stories if present
+            if result.get("user_stories"):
+                markdown_content += "## Historias de Usuario\n\n"
+                for i, story in enumerate(result.get("user_stories", []), 1):
+                    markdown_content += f"{i}. **{story.get('title', 'N/A')}**\n"
+                    markdown_content += f"   - {story.get('description', 'N/A')}\n\n"
+
+            # Add agent reports
+            if result.get("agent_reports"):
+                markdown_content += "## Reportes de Agentes\n\n"
+                for agent_type, agent_result in result.get("agent_reports", {}).items():
+                    markdown_content += f"### {agent_type}\n\n"
+                    if isinstance(agent_result, dict):
+                        for key, value in agent_result.items():
+                            markdown_content += f"- **{key}**: {value}\n"
+                    else:
+                        markdown_content += f"{agent_result}\n"
+                    markdown_content += "\n"
+
+            return Response(
+                content=markdown_content,
+                media_type="text/markdown",
+                headers={
+                    "Content-Disposition": f"attachment; filename=reporte_{task_id[:8]}.md"
+                }
+            )
+
+        elif file_type == "code":
+            # Extract code from patches and agent reports
+            code_content = []
+            file_extension = "txt"
+
+            # Check patches
+            if result.get("patches"):
+                for patch in result.get("patches", []):
+                    if isinstance(patch, dict):
+                        code_content.append(patch.get("code", str(patch)))
+                    else:
+                        code_content.append(str(patch))
+
+            # Check agent reports for code blocks
+            if result.get("agent_reports"):
+                for agent_type, agent_result in result.get("agent_reports", {}).items():
+                    if isinstance(agent_result, dict):
+                        # Look for code in various fields
+                        for key in ["code", "patches", "implementation", "solution"]:
+                            if key in agent_result:
+                                value = agent_result[key]
+                                if isinstance(value, list):
+                                    code_content.extend([str(v) for v in value])
+                                else:
+                                    code_content.append(str(value))
+
+            # Join all code
+            full_code = "\n\n".join(code_content) if code_content else "// No se encontró código generado"
+
+            # Detect file extension based on content
+            if "class " in full_code and ("public " in full_code or "private " in full_code):
+                file_extension = "java"
+            elif "import React" in full_code or "const " in full_code or "function " in full_code:
+                file_extension = "jsx" if "React" in full_code else "js"
+            elif "def " in full_code or "import " in full_code:
+                file_extension = "py"
+            elif "CREATE TABLE" in full_code or "SELECT " in full_code:
+                file_extension = "sql"
+
+            return Response(
+                content=full_code,
+                media_type="text/plain",
+                headers={
+                    "Content-Disposition": f"attachment; filename=codigo_{task_id[:8]}.{file_extension}"
+                }
+            )
+
     except HTTPException:
         raise
     except Exception as e:
