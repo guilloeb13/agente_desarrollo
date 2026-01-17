@@ -175,13 +175,36 @@ class TaskRouter:
             for task_type, patterns in self.TASK_TYPE_PATTERNS.items()
         }
 
-    def classify_task(self, description: str) -> Tuple[str, List[str]]:
+    def classify_task(self, description: str, metadata: Optional[Dict[str, Any]] = None) -> Tuple[str, List[str]]:
         """
         Classify a task description and determine relevant agents
+
+        Args:
+            description: Task description
+            metadata: Optional metadata including department selection
 
         Returns:
             Tuple of (task_type, list of relevant agent types)
         """
+        # Department-based routing (priority over regex analysis)
+        if metadata and "department" in metadata:
+            department = metadata["department"]
+
+            # Predefined department agent mappings
+            department_mappings = {
+                "management": ["product_owner", "project_manager", "scrum_master"],
+                "migration": ["architect", "backend_java", "qa"],
+                "security_audit": ["security", "cyberdefense", "compliance"],
+            }
+
+            if department in department_mappings:
+                # Force assignment to department-specific agents
+                relevant_agents = department_mappings[department]
+                task_type = department  # Use department as task type
+                return task_type, relevant_agents
+
+        # If no department or department="automatic", use regex-based classification
+
         # Determine task type
         task_type = "general"
         max_task_matches = 0
@@ -218,7 +241,7 @@ class TaskRouter:
     ) -> Task:
         """Create a new task and generate subtasks"""
         task_id = str(uuid.uuid4())
-        task_type, agents = self.classify_task(description)
+        task_type, agents = self.classify_task(description, metadata)
 
         task = Task(
             id=task_id,

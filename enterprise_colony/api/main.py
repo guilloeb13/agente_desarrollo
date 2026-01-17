@@ -4,10 +4,11 @@ FastAPI Main Application - REST API for Enterprise Colony
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from datetime import datetime
 import time
 from typing import Optional
+import re
 
 from .schemas import (
     TaskSubmit, TaskResponse, ColonyStatus, AgentInfo,
@@ -254,6 +255,178 @@ async def approve_memory(memory_id: str):
             raise HTTPException(status_code=404, detail="Memory entry not found")
 
         return {"message": "Memory approved", "memory_id": memory_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/colony/download/{task_id}/{file_type}", tags=["Downloads"])
+async def download_deliverable(task_id: str, file_type: str):
+    """
+    Download task deliverables (report or code)
+
+    Args:
+        task_id: ID of the task
+        file_type: Type of file ('report' or 'code')
+
+    Returns:
+        File download response
+    """
+    if not colony_manager:
+        raise HTTPException(status_code=503, detail="Colony not initialized")
+
+    if file_type not in ["report", "code"]:
+        raise HTTPException(status_code=400, detail="file_type must be 'report' or 'code'")
+
+    try:
+        report = colony_manager.get_task_report(task_id)
+        if not report:
+            raise HTTPException(status_code=404, detail="Task not found")
+
+        task_data = report.get("task", {})
+        result_data = report.get("result", {})
+        agent_reports = result_data.get("agent_reports", {})
+
+        if file_type == "report":
+            # Generate Markdown report
+            content = f"# Reporte de Tarea\n\n"
+            content += f"**ID:** {task_id}\n\n"
+            content += f"**Descripción:** {task_data.get('description', 'N/A')}\n\n"
+            content += f"**Estado:** {task_data.get('status', 'N/A')}\n\n"
+            content += f"**Tipo:** {task_data.get('task_type', 'N/A')}\n\n"
+            content += f"**Progreso:** {task_data.get('progress', 0)}%\n\n"
+            content += "---\n\n"
+
+            # Add risks if available
+            risks = result_data.get("risks", [])
+            if risks:
+                content += "## 🚨 Riesgos Identificados\n\n"
+                content += "| Riesgo | Severidad | Impacto | Mitigación |\n"
+                content += "|--------|-----------|---------|------------|\n"
+                for risk in risks[:10]:  # Limit to first 10
+                    risk_name = risk.get("risk", "N/A")
+                    severity = risk.get("severity", "N/A")
+                    impact = risk.get("impact", "N/A")
+                    mitigation = risk.get("mitigation", "N/A")
+                    content += f"| {risk_name} | {severity} | {impact} | {mitigation} |\n"
+                content += "\n"
+
+            # Add user stories if available
+            user_stories = []
+            for agent_type, agent_result in agent_reports.items():
+                if "user_stories" in agent_result:
+                    user_stories.extend(agent_result.get("user_stories", []))
+
+            if user_stories:
+                content += "## 📋 Historias de Usuario\n\n"
+                for i, story in enumerate(user_stories[:10], 1):
+                    story_id = story.get("id", f"US-{i}")
+                    title = story.get("title", "Sin título")
+                    story_text = story.get("story", "N/A")
+                    priority = story.get("priority", "medium")
+
+                    content += f"### {story_id}: {title}\n\n"
+                    content += f"**Historia:** {story_text}\n\n"
+                    content += f"**Prioridad:** {priority}\n\n"
+
+                    if "acceptance_criteria" in story:
+                        content += "**Criterios de Aceptación:**\n\n"
+                        for criterion in story["acceptance_criteria"]:
+                            content += f"- {criterion}\n"
+                        content += "\n"
+
+            # Add recommendations
+            recommendations = result_data.get("recommendations", [])
+            if recommendations:
+                content += "## 💡 Recomendaciones\n\n"
+                for rec in recommendations[:15]:
+                    content += f"- {rec}\n"
+                content += "\n"
+
+            # Add agent reports summary
+            if agent_reports:
+                content += "## 🤖 Resumen por Agente\n\n"
+                for agent_type, agent_result in agent_reports.items():
+                    content += f"### {agent_type.replace('_', ' ').title()}\n\n"
+                    if "recommendations" in agent_result and agent_result["recommendations"]:
+                        content += "**Recomendaciones:**\n"
+                        for rec in agent_result["recommendations"][:5]:
+                            content += f"- {rec}\n"
+                    content += "\n"
+
+            filename = f"reporte_{task_id[:8]}.md"
+            return Response(
+                content=content,
+                media_type="text/markdown",
+                headers={
+                    "Content-Disposition": f"attachment; filename={filename}"
+                }
+            )
+
+        elif file_type == "code":
+            # Generate code file
+            code_content = ""
+            detected_extension = "txt"
+
+            # Extract code from patches
+            if "patches" in result_data and result_data["patches"]:
+                for patch in result_data["patches"]:
+                    if "diff" in patch:
+                        code_content += f"# {patch.get('description', 'Patch')}\n"
+                        code_content += patch["diff"] + "\n\n"
+                    elif "code" in patch:
+                        code_content += patch["code"] + "\n\n"
+                    elif "after" in patch:
+                        code_content += f"# {patch.get('description', 'Code')}\n"
+                        code_content += patch["after"] + "\n\n"
+
+            # Extract code from agent reports
+            for agent_type, agent_result in agent_reports.items():
+                if "patches" in agent_result:
+                    for patch in agent_result["patches"]:
+                        if "diff" in patch:
+                            code_content += f"# From {agent_type}: {patch.get('description', '')}\n"
+                            code_content += patch["diff"] + "\n\n"
+                        elif "code" in patch:
+                            code_content += f"# From {agent_type}\n"
+                            code_content += patch["code"] + "\n\n"
+                        elif "after" in patch:
+                            code_content += f"# From {agent_type}: {patch.get('description', '')}\n"
+                            code_content += patch["after"] + "\n\n"
+
+            if not code_content:
+                code_content = "# No se encontró código generado para esta tarea\n"
+                code_content += f"# Tarea ID: {task_id}\n"
+                code_content += f"# Estado: {task_data.get('status', 'N/A')}\n"
+
+            # Detect language/extension from content
+            if "class" in code_content and ("public" in code_content or "private" in code_content):
+                if "@" in code_content or "import java" in code_content:
+                    detected_extension = "java"
+                elif "function" in code_content or "const" in code_content:
+                    detected_extension = "js"
+            elif "def " in code_content or "import " in code_content and "from " in code_content:
+                detected_extension = "py"
+            elif "function" in code_content or "const" in code_content or "let" in code_content:
+                if "React" in code_content or "jsx" in code_content.lower():
+                    detected_extension = "jsx"
+                else:
+                    detected_extension = "js"
+            elif "SELECT" in code_content.upper() or "CREATE TABLE" in code_content.upper():
+                detected_extension = "sql"
+
+            filename = f"codigo_{task_id[:8]}.{detected_extension}"
+            media_type = "text/plain"
+
+            return Response(
+                content=code_content,
+                media_type=media_type,
+                headers={
+                    "Content-Disposition": f"attachment; filename={filename}"
+                }
+            )
+
     except HTTPException:
         raise
     except Exception as e:
